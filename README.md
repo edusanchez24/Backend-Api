@@ -6,8 +6,9 @@ protegida con JWT.
 
 ## Produccion
 
-- Web y API: `https://cuidatuventa.vercel.app`
-- API base: `https://cuidatuventa.vercel.app/api/`
+- Web y API: `https://backend-api-ivory-two.vercel.app`
+- API base pública REST: `https://backend-api-ivory-two.vercel.app/api/`
+- Frontend autorizado por CORS: `https://frontend-eva3.vercel.app`
 
 La URL puede cambiar si se configura otro dominio en Vercel. El dominio
 publico se controla mediante `ALLOWED_HOSTS`, `VERCEL_URL` y
@@ -76,7 +77,7 @@ autenticado.
 ### Autenticarse
 
 ```bash
-curl -X POST https://cuidatuventa.vercel.app/api/token/ \
+curl -X POST https://backend-api-ivory-two.vercel.app/api/token/ \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"TU_PASSWORD"}'
 ```
@@ -84,7 +85,7 @@ curl -X POST https://cuidatuventa.vercel.app/api/token/ \
 Usa el valor `access` en las siguientes peticiones:
 
 ```bash
-curl https://cuidatuventa.vercel.app/api/productos/ \
+curl https://backend-api-ivory-two.vercel.app/api/productos/ \
   -H "Authorization: Bearer TU_ACCESS_TOKEN"
 ```
 
@@ -94,7 +95,7 @@ El endpoint valida cada talla, bloquea producto y talla con `select_for_update`
 y revierte toda la operacion si un item no tiene stock.
 
 ```bash
-curl -X POST https://cuidatuventa.vercel.app/api/ventas/ \
+curl -X POST https://backend-api-ivory-two.vercel.app/api/ventas/ \
   -H "Authorization: Bearer TU_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{

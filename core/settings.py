@@ -76,7 +76,7 @@ if not SECRET_KEY:
     if os.getenv('VERCEL') or os.getenv('ENVIRONMENT') == 'production':
         raise RuntimeError('Falta SECRET_KEY en las variables de entorno.')
     if DEBUG or os.getenv('DJANGO_TESTING') or os.getenv('RUN_MAIN') or os.getenv('DJANGO_SETTINGS_MODULE'):
-        SECRET_KEY = 'local-development-key-change-me'
+        SECRET_KEY = 'local-development-only-key-00000000000000000000000000000000000000000000'
 
 # Vercel envía el dominio público en HTTP_HOST. ALLOWED_HOSTS es la lista de
 # dominios que Django acepta antes de ejecutar cualquier vista.
@@ -144,8 +144,11 @@ CORS_ALLOWED_ORIGINS = [
     for origin in configured_origins.split(',')
     if origin.strip()
 ] or [
+    'https://frontend-eva3.vercel.app',
     'http://localhost:3000',
+    'http://localhost:5173',
     'http://127.0.0.1:3000',
+    'http://127.0.0.1:5173',
 ]
 
 ROOT_URLCONF = 'core.urls'

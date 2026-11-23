@@ -83,6 +83,72 @@ class VentaViewSet(viewsets.ModelViewSet):
                 producto.save(update_fields=('stock',))
         venta.recalcular_total()
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        venta = serializer.instance
+        items = serializer.validated_data.pop('items', None)
+
+        if items is None:
+            serializer.save()
+            return
+
+        if not items:
+            raise ValidationError({'items': 'Debes incluir al menos un producto.'})
+
+        for detalle in venta.detalles.select_for_update():
+            producto = Producto.objects.select_for_update().get(pk=detalle.producto_id)
+            if detalle.talla_id:
+                talla = ProductoTalla.objects.select_for_update().get(pk=detalle.talla_id)
+                talla.stock += detalle.cantidad
+                talla.save(update_fields=('stock',))
+            else:
+                producto.stock += detalle.cantidad
+                producto.save(update_fields=('stock',))
+        venta.detalles.all().delete()
+
+        venta = serializer.save()
+        for item in items:
+            producto = Producto.objects.select_for_update().get(pk=item['producto'].pk)
+            talla = item.get('talla')
+            locked_talla = None
+            if talla:
+                locked_talla = ProductoTalla.objects.select_for_update().get(pk=talla.pk)
+                if locked_talla.producto_id != producto.pk:
+                    raise ValidationError({'items': 'La talla no pertenece al producto.'})
+                disponible = locked_talla.stock
+            else:
+                disponible = producto.stock
+            if item['cantidad'] > disponible:
+                raise ValidationError(
+                    {'items': f'Solo hay {disponible} unidades para {producto}.'}
+                )
+            VentaDetalle.objects.create(
+                venta=venta,
+                producto=producto,
+                talla=locked_talla,
+                cantidad=item['cantidad'],
+            )
+            if locked_talla:
+                locked_talla.stock -= item['cantidad']
+                locked_talla.save(update_fields=('stock',))
+            else:
+                producto.stock -= item['cantidad']
+                producto.save(update_fields=('stock',))
+        venta.recalcular_total()
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        for detalle in instance.detalles.select_for_update():
+            if detalle.talla_id:
+                talla = ProductoTalla.objects.select_for_update().get(pk=detalle.talla_id)
+                talla.stock += detalle.cantidad
+                talla.save(update_fields=('stock',))
+            elif detalle.producto_id:
+                producto = Producto.objects.select_for_update().get(pk=detalle.producto_id)
+                producto.stock += detalle.cantidad
+                producto.save(update_fields=('stock',))
+        instance.delete()
+
 
 class VentaDetalleViewSet(viewsets.ModelViewSet):
     queryset = VentaDetalle.objects.select_related(

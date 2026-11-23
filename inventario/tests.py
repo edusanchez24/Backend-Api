@@ -1,6 +1,8 @@
 from django.test import TestCase
+from django.contrib.auth import get_user_model
+from rest_framework.test import APIClient
 from .forms import VentaForm
-from .models import Cliente, Producto, Venta, VentaDetalle
+from .models import Cliente, Producto, ProductoTalla, Venta, VentaDetalle
 
 # Create your tests here.
 class VentaFlowTests(TestCase):
@@ -249,4 +251,87 @@ class VentaFilterTests(TestCase):
 
 		self.assertContains(respuesta, '12345678-9')
 		self.assertContains(respuesta, '98765432-1')
+
+
+class ApiTests(TestCase):
+	def setUp(self):
+		self.api = APIClient()
+		self.user = get_user_model().objects.create_user(
+			username='auditor',
+			password='ClaveSegura123!',
+		)
+		self.producto = Producto.objects.create(
+			nombre='Zapatilla',
+			codigo='ZAP-001',
+			precio=50000,
+			stock=5,
+		)
+		self.talla = ProductoTalla.objects.create(
+			producto=self.producto,
+			talla='42',
+			stock=5,
+		)
+
+	def test_catalogo_es_publico_y_clientes_requieren_jwt(self):
+		respuesta = self.api.get('/api/productos/')
+		self.assertEqual(respuesta.status_code, 200)
+		self.assertIn('Zapatilla', str(respuesta.json()))
+
+		respuesta = self.api.get('/api/clientes/')
+		self.assertEqual(respuesta.status_code, 401)
+
+	def test_token_jwt_y_venta_recalculan_stock_y_total(self):
+		token = self.api.post('/api/token/', {
+			'username': 'auditor',
+			'password': 'ClaveSegura123!',
+		}, format='json')
+		self.assertEqual(token.status_code, 200)
+		self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {token.json()['access']}")
+
+		respuesta = self.api.post('/api/ventas/', {
+			'rut_cliente': '12345678-9',
+			'items': [{
+				'producto': self.producto.pk,
+				'talla': self.talla.pk,
+				'cantidad': 2,
+			}],
+		}, format='json')
+		self.assertEqual(respuesta.status_code, 201)
+		self.assertEqual(respuesta.json()['total'], 100000)
+		self.talla.refresh_from_db()
+		self.assertEqual(self.talla.stock, 3)
+
+	def test_venta_no_se_registra_si_supera_stock(self):
+		self.api.force_authenticate(user=self.user)
+		respuesta = self.api.post('/api/ventas/', {
+			'rut_cliente': '12345678-9',
+			'items': [{
+				'producto': self.producto.pk,
+				'talla': self.talla.pk,
+				'cantidad': 6,
+			}],
+		}, format='json')
+		self.assertEqual(respuesta.status_code, 400)
+		self.assertFalse(Venta.objects.exists())
+		self.talla.refresh_from_db()
+		self.assertEqual(self.talla.stock, 5)
+
+	def test_eliminar_venta_restaura_stock(self):
+		self.api.force_authenticate(user=self.user)
+		respuesta = self.api.post('/api/ventas/', {
+			'rut_cliente': '12345678-9',
+			'items': [{
+				'producto': self.producto.pk,
+				'talla': self.talla.pk,
+				'cantidad': 2,
+			}],
+		}, format='json')
+		venta_id = respuesta.json()['id']
+
+		self.assertEqual(
+			self.api.delete(f'/api/ventas/{venta_id}/').status_code,
+			204,
+		)
+		self.talla.refresh_from_db()
+		self.assertEqual(self.talla.stock, 5)
 
