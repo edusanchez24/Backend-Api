@@ -43,7 +43,7 @@ y `password`. No subas el archivo `.env`.
    SECRET_KEY=una-clave-larga-y-privada
    DEBUG=true
    ALLOWED_HOSTS=localhost,127.0.0.1
-   CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+   CORS_ALLOWED_ORIGINS=https://frontend-eva3.vercel.app,http://localhost:3000,http://localhost:5173
    ```
 
    No subas `.env` ni credenciales al repositorio. En pruebas automatizadas se

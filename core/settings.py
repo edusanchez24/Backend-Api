@@ -139,17 +139,18 @@ REST_FRAMEWORK = {
 # El cliente puede configurarse por entorno; localhost queda disponible para
 # desarrollo y nunca se habilitan orígenes arbitrarios en producción.
 configured_origins = os.getenv('CORS_ALLOWED_ORIGINS', '')
-CORS_ALLOWED_ORIGINS = [
+configured_origin_list = [
     origin.strip()
     for origin in configured_origins.split(',')
     if origin.strip()
-] or [
+]
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys(configured_origin_list + [
     'https://frontend-eva3.vercel.app',
     'http://localhost:3000',
     'http://localhost:5173',
     'http://127.0.0.1:3000',
     'http://127.0.0.1:5173',
-]
+]))
 
 ROOT_URLCONF = 'core.urls'
 
