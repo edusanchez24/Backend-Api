@@ -481,9 +481,9 @@ class AsistenteIATests(TestCase):
 
 		self.assertEqual(respuesta.status_code, 403)
 
-	@patch.dict('os.environ', {'HF_API_TOKEN': ''})
+	@patch.dict('os.environ', {'GROQ_API_KEY': ''})
 	@patch('inventario.api_views.requests.post')
-	def test_retorna_error_si_falta_token_de_hugging_face(self, mock_post):
+	def test_retorna_error_si_falta_clave_de_groq(self, mock_post):
 		respuesta = self.api.post(
 			'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
 		)
@@ -491,14 +491,13 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 500)
 		self.assertEqual(
 			respuesta.json()['error'],
-			'Token de Hugging Face no configurado en el servidor.',
+			'Clave de Groq no configurada en el servidor.',
 		)
 		mock_post.assert_not_called()
 
-	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
-	@patch('inventario.api_views.requests.get')
+	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
 	@patch('inventario.api_views.requests.post')
-	def test_envia_datos_sin_rut_y_devuelve_respuesta(self, mock_post, mock_get):
+	def test_envia_datos_anonimizados_a_groq_y_devuelve_respuesta(self, mock_post):
 		Venta.objects.create(rut_cliente='12345678-9', total=50000)
 		mock_post.return_value.status_code = 200
 		mock_post.return_value.json.return_value = {
@@ -514,7 +513,7 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 200)
 		self.assertEqual(respuesta.json(), {
 			'respuesta': 'Reponer talla 42.',
-			'modelo': 'Qwen/Qwen2.5-7B-Instruct:fastest',
+			'modelo': 'llama-3.3-70b-versatile',
 			'datos_analizados': {
 				'productos_evaluados': 1,
 				'alertas_stock_critico': 1,
@@ -522,15 +521,22 @@ class AsistenteIATests(TestCase):
 		})
 		payload = mock_post.call_args.kwargs['json']
 		self.assertEqual(mock_post.call_args.kwargs['timeout'], 20)
-		self.assertEqual(payload['model'], 'Qwen/Qwen2.5-7B-Instruct:fastest')
+		self.assertEqual(payload['model'], 'llama-3.3-70b-versatile')
 		self.assertNotIn('rut_cliente', str(payload))
-		mock_get.assert_not_called()
+		self.assertEqual(
+			mock_post.call_args.args[0],
+			'https://api.groq.com/openai/v1/chat/completions',
+		)
+		self.assertEqual(
+			mock_post.call_args.kwargs['headers'],
+			{'Authorization': 'Bearer test-key'},
+		)
 
-	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
 	@patch('inventario.api_views.requests.post')
-	def test_intenta_modelos_en_orden_hasta_obtener_respuesta(self, mock_post):
+	def test_usa_modelo_de_fallback_si_el_principal_falla(self, mock_post):
 		mock_post.side_effect = [
-			Mock(status_code=503, text='Provider unavailable'),
+			Mock(status_code=400, text='model is unavailable'),
 			Mock(
 				status_code=200,
 				json=Mock(return_value={
@@ -549,7 +555,7 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 200)
 		self.assertEqual(
 			respuesta.json()['modelo'],
-			'meta-llama/Llama-3.2-3B-Instruct:fastest',
+			'llama-3.1-8b-instant',
 		)
 		self.assertEqual(mock_post.call_count, 2)
 		self.assertEqual(
@@ -558,72 +564,15 @@ class AsistenteIATests(TestCase):
 				for call in mock_post.call_args_list
 			],
 			[
-				'Qwen/Qwen2.5-7B-Instruct:fastest',
-				'meta-llama/Llama-3.2-3B-Instruct:fastest',
+				'llama-3.3-70b-versatile',
+				'llama-3.1-8b-instant',
 			],
 		)
-		self.assertIn('HF error 503: Provider unavailable', logs.output[0])
+		self.assertIn('Groq error 400: model is unavailable', logs.output[0])
 
-	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
-	@patch('inventario.api_views.requests.get')
+	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
 	@patch('inventario.api_views.requests.post')
-	def test_descubre_modelos_y_usa_el_primer_disponible(self, mock_post, mock_get):
-		mock_post.side_effect = [
-			Mock(status_code=400, text='model_not_supported'),
-			Mock(status_code=404, text='model not found'),
-			Mock(status_code=400, text='model_not_supported'),
-			Mock(status_code=503, text='Provider unavailable'),
-			Mock(
-				status_code=200,
-				json=Mock(return_value={
-					'choices': [{'message': {'content': 'Analisis completado.'}}],
-				}),
-			),
-		]
-		mock_get.return_value.status_code = 200
-		mock_get.return_value.json.return_value = {
-			'data': [
-				{'id': 'org/whisper-audio-model'},
-				{'id': 'org/clip-image-embedding'},
-				{'id': 'Qwen/Qwen2.5-72B-Instruct'},
-				{'id': 'meta-llama/Llama-3.1-8B-Instruct'},
-				{'id': 'mistral/Mistral-7B-Instruct-v0.3'},
-				{'id': 'deepseek-ai/DeepSeek-R1-Distill-Qwen-7B'},
-			],
-		}
-
-		with self.assertLogs('inventario.api_views', level='WARNING'):
-			respuesta = self.api.post(
-				'/api/asistente-ia/',
-				{'pregunta': 'Resumen'},
-				format='json',
-			)
-
-		self.assertEqual(respuesta.status_code, 200)
-		self.assertEqual(
-			respuesta.json()['modelo'],
-			'meta-llama/Llama-3.1-8B-Instruct',
-		)
-		mock_get.assert_called_once_with(
-			'https://router.huggingface.co/v1/models',
-			headers={'Authorization': 'Bearer test-token'},
-			timeout=10,
-		)
-		self.assertEqual(mock_post.call_count, 5)
-		self.assertEqual(
-			[
-				call.kwargs['json']['model']
-				for call in mock_post.call_args_list[3:]
-			],
-			[
-				'Qwen/Qwen2.5-72B-Instruct',
-				'meta-llama/Llama-3.1-8B-Instruct',
-			],
-		)
-
-	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
-	@patch('inventario.api_views.requests.post')
-	def test_devuelve_detalle_si_fallan_todos_los_modelos(self, mock_post):
+	def test_devuelve_detalle_si_groq_rechaza_la_autenticacion(self, mock_post):
 		mock_post.return_value.status_code = 403
 		mock_post.return_value.text = 'Token lacks permission'
 
@@ -639,10 +588,10 @@ class AsistenteIATests(TestCase):
 			'error': 'Error al conectar con el proveedor de IA.',
 			'detalle': 'HTTP 403: Token lacks permission',
 		})
-		self.assertEqual(mock_post.call_count, 3)
-		self.assertEqual(len(logs.output), 3)
+		self.assertEqual(mock_post.call_count, 1)
+		self.assertEqual(len(logs.output), 1)
 
-	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
 	@patch('inventario.api_views.requests.post')
 	def test_mapea_errores_del_proveedor(self, mock_post):
 		from requests.exceptions import RequestException, Timeout
@@ -653,6 +602,7 @@ class AsistenteIATests(TestCase):
 			'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
 		)
 		self.assertEqual(respuesta.status_code, 429)
+		self.assertEqual(mock_post.call_count, 2)
 
 		for error, expected_status in (
 			(Timeout(), 504),
@@ -664,4 +614,21 @@ class AsistenteIATests(TestCase):
 					'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
 				)
 				self.assertEqual(respuesta.status_code, expected_status)
+
+	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
+	@patch('inventario.api_views.requests.post')
+	def test_modelo_primario_no_reintenta_si_la_clave_no_es_valida(self, mock_post):
+		mock_post.return_value.status_code = 401
+		mock_post.return_value.text = 'Invalid API key'
+
+		with self.assertLogs('inventario.api_views', level='WARNING'):
+			respuesta = self.api.post(
+				'/api/asistente-ia/',
+				{'pregunta': 'Resumen'},
+				format='json',
+			)
+
+		self.assertEqual(respuesta.status_code, 502)
+		self.assertEqual(respuesta.json()['detalle'], 'HTTP 401: Invalid API key')
+		mock_post.assert_called_once()
 

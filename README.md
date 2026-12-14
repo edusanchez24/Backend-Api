@@ -78,7 +78,7 @@ administrador (`is_staff` o `is_superuser`).
 | POST | `/api/ventas/` | JWT | Registra compra; comprador queda vinculado a su perfil |
 | PATCH/DELETE | `/api/ventas/` | Administrador | Mantiene o elimina ventas |
 | GET/POST/PATCH/DELETE | `/api/venta-detalles/` | Administrador | Gestiona detalles con stock atomico |
-| POST | `/api/asistente-ia/` | Administrador | Analiza inventario y ventas con Hugging Face (`HF_API_TOKEN`) |
+| POST | `/api/asistente-ia/` | Administrador | Analiza inventario y ventas con Groq (`GROQ_API_KEY`) |
 
 ### Autenticarse
 
@@ -118,6 +118,9 @@ evitar peticiones adicionales del cliente consumidor.
 Las cuentas nuevas se crean como compradores, sin privilegios administrativos.
 Una venta registrada por un comprador queda asociada al perfil vinculado y el
 backend ignora cualquier RUT o cliente distinto que se envie en el payload.
+El asistente de inventario usa Groq Chat Completions; configura `GROQ_API_KEY`
+en el entorno del servidor. Intenta primero `llama-3.3-70b-versatile` y usa
+`llama-3.1-8b-instant` como alternativa.
 
 ## Django Admin
 

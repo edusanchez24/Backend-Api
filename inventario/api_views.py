@@ -17,53 +17,11 @@ from .serializers import CompradorRegistroSerializer
 
 
 logger = logging.getLogger(__name__)
-HF_CHAT_COMPLETIONS_URL = 'https://router.huggingface.co/v1/chat/completions'
-HF_MODELS_URL = 'https://router.huggingface.co/v1/models'
-HF_MODELS = (
-    'Qwen/Qwen2.5-7B-Instruct:fastest',
-    'meta-llama/Llama-3.2-3B-Instruct:fastest',
-    'deepseek-ai/DeepSeek-R1-Distill-Qwen-7B:fastest',
+GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions'
+GROQ_MODELS = (
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
 )
-HF_MODEL = HF_MODELS[0]
-
-MODEL_PREFERENCE = ('instruct', 'qwen', 'llama', 'deepseek', 'mistral')
-NON_TEXT_MODEL_TERMS = (
-    'image',
-    'audio',
-    'embedding',
-    'embed',
-    'vision',
-    'whisper',
-    'speech',
-    'tts',
-    'clip',
-)
-
-
-def _prioritized_model_ids(payload):
-    models = payload.get('data', []) if isinstance(payload, dict) else []
-    if not isinstance(models, list):
-        return []
-    candidates = []
-    for position, item in enumerate(models):
-        model_id = item.get('id') if isinstance(item, dict) else None
-        if not isinstance(model_id, str):
-            continue
-        normalized_id = model_id.casefold()
-        if any(term in normalized_id for term in NON_TEXT_MODEL_TERMS):
-            continue
-        preference = next(
-            (
-                index
-                for index, term in enumerate(MODEL_PREFERENCE)
-                if term in normalized_id
-            ),
-            None,
-        )
-        if preference is not None:
-            candidates.append((preference, position, model_id))
-    candidates.sort()
-    return [model_id for _, _, model_id in candidates]
 
 
 def perfil_payload(user):
@@ -114,10 +72,10 @@ def asistente_ia(request):
         )
     pregunta = pregunta.strip()
 
-    hf_api_token = os.getenv('HF_API_TOKEN')
-    if not hf_api_token:
+    groq_api_key = os.environ.get('GROQ_API_KEY')
+    if not groq_api_key:
         return Response(
-            {'error': 'Token de Hugging Face no configurado en el servidor.'},
+            {'error': 'Clave de Groq no configurada en el servidor.'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
@@ -159,15 +117,11 @@ def asistente_ia(request):
         {'role': 'user', 'content': pregunta},
     ]
 
-    last_response = None
-    discovery_required = False
-    attempted_models = set()
     try:
-        for model in HF_MODELS:
-            attempted_models.add(model)
+        for model in GROQ_MODELS:
             response = requests.post(
-                HF_CHAT_COMPLETIONS_URL,
-                headers={'Authorization': f'Bearer {hf_api_token}'},
+                GROQ_CHAT_COMPLETIONS_URL,
+                headers={'Authorization': f'Bearer {groq_api_key}'},
                 json={
                     'model': model,
                     'messages': mensajes,
@@ -178,63 +132,12 @@ def asistente_ia(request):
             )
             if response.status_code == status.HTTP_200_OK:
                 break
-            logger.warning(f"HF error {response.status_code}: {response.text}")
-            last_response = response
+            logger.warning(f"Groq error {response.status_code}: {response.text}")
             if response.status_code in (
-                status.HTTP_400_BAD_REQUEST,
-                status.HTTP_404_NOT_FOUND,
+                status.HTTP_401_UNAUTHORIZED,
+                status.HTTP_403_FORBIDDEN,
             ):
-                discovery_required = True
-
-        if response.status_code != status.HTTP_200_OK and discovery_required:
-            try:
-                models_response = requests.get(
-                    HF_MODELS_URL,
-                    headers={'Authorization': f'Bearer {hf_api_token}'},
-                    timeout=10,
-                )
-            except requests.RequestException as error:
-                logger.warning('HF models discovery failed: %s', error)
-            else:
-                if models_response.status_code != status.HTTP_200_OK:
-                    logger.warning(
-                        f"HF models error {models_response.status_code}: "
-                        f"{models_response.text}"
-                    )
-                    last_response = models_response
-                else:
-                    try:
-                        available_models = _prioritized_model_ids(
-                            models_response.json()
-                        )
-                    except ValueError:
-                        logger.warning('HF models endpoint returned invalid JSON')
-                        available_models = []
-
-                    dynamic_models = [
-                        model_id
-                        for model_id in available_models
-                        if model_id not in attempted_models
-                    ][:3]
-                    for model in dynamic_models:
-                        attempted_models.add(model)
-                        response = requests.post(
-                            HF_CHAT_COMPLETIONS_URL,
-                            headers={'Authorization': f'Bearer {hf_api_token}'},
-                            json={
-                                'model': model,
-                                'messages': mensajes,
-                                'temperature': 0.3,
-                                'max_tokens': 500,
-                            },
-                            timeout=20,
-                        )
-                        if response.status_code == status.HTTP_200_OK:
-                            break
-                        logger.warning(
-                            f"HF error {response.status_code}: {response.text}"
-                        )
-                        last_response = response
+                break
     except requests.Timeout:
         return Response(
             {'error': 'El servicio de IA tardó demasiado en responder.'},
@@ -247,9 +150,8 @@ def asistente_ia(request):
         )
 
     if response.status_code != status.HTTP_200_OK:
-        failed_response = last_response or response
-        detail = f'HTTP {failed_response.status_code}: {failed_response.text[:250]}'
-        if failed_response.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+        detail = f'HTTP {response.status_code}: {response.text[:250]}'
+        if response.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
             return Response(
                 {
                     'error': (
