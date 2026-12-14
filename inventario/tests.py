@@ -496,8 +496,9 @@ class AsistenteIATests(TestCase):
 		mock_post.assert_not_called()
 
 	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch('inventario.api_views.requests.get')
 	@patch('inventario.api_views.requests.post')
-	def test_envia_datos_sin_rut_y_devuelve_respuesta(self, mock_post):
+	def test_envia_datos_sin_rut_y_devuelve_respuesta(self, mock_post, mock_get):
 		Venta.objects.create(rut_cliente='12345678-9', total=50000)
 		mock_post.return_value.status_code = 200
 		mock_post.return_value.json.return_value = {
@@ -513,7 +514,7 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 200)
 		self.assertEqual(respuesta.json(), {
 			'respuesta': 'Reponer talla 42.',
-			'modelo': 'Qwen/Qwen2.5-7B-Instruct',
+			'modelo': 'Qwen/Qwen2.5-7B-Instruct:fastest',
 			'datos_analizados': {
 				'productos_evaluados': 1,
 				'alertas_stock_critico': 1,
@@ -521,8 +522,9 @@ class AsistenteIATests(TestCase):
 		})
 		payload = mock_post.call_args.kwargs['json']
 		self.assertEqual(mock_post.call_args.kwargs['timeout'], 20)
-		self.assertEqual(payload['model'], 'Qwen/Qwen2.5-7B-Instruct')
+		self.assertEqual(payload['model'], 'Qwen/Qwen2.5-7B-Instruct:fastest')
 		self.assertNotIn('rut_cliente', str(payload))
+		mock_get.assert_not_called()
 
 	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
 	@patch('inventario.api_views.requests.post')
@@ -545,7 +547,10 @@ class AsistenteIATests(TestCase):
 			)
 
 		self.assertEqual(respuesta.status_code, 200)
-		self.assertEqual(respuesta.json()['modelo'], 'meta-llama/Llama-3.2-3B-Instruct')
+		self.assertEqual(
+			respuesta.json()['modelo'],
+			'meta-llama/Llama-3.2-3B-Instruct:fastest',
+		)
 		self.assertEqual(mock_post.call_count, 2)
 		self.assertEqual(
 			[
@@ -553,11 +558,68 @@ class AsistenteIATests(TestCase):
 				for call in mock_post.call_args_list
 			],
 			[
-				'Qwen/Qwen2.5-7B-Instruct',
-				'meta-llama/Llama-3.2-3B-Instruct',
+				'Qwen/Qwen2.5-7B-Instruct:fastest',
+				'meta-llama/Llama-3.2-3B-Instruct:fastest',
 			],
 		)
 		self.assertIn('HF error 503: Provider unavailable', logs.output[0])
+
+	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch('inventario.api_views.requests.get')
+	@patch('inventario.api_views.requests.post')
+	def test_descubre_modelos_y_usa_el_primer_disponible(self, mock_post, mock_get):
+		mock_post.side_effect = [
+			Mock(status_code=400, text='model_not_supported'),
+			Mock(status_code=404, text='model not found'),
+			Mock(status_code=400, text='model_not_supported'),
+			Mock(status_code=503, text='Provider unavailable'),
+			Mock(
+				status_code=200,
+				json=Mock(return_value={
+					'choices': [{'message': {'content': 'Analisis completado.'}}],
+				}),
+			),
+		]
+		mock_get.return_value.status_code = 200
+		mock_get.return_value.json.return_value = {
+			'data': [
+				{'id': 'org/whisper-audio-model'},
+				{'id': 'org/clip-image-embedding'},
+				{'id': 'Qwen/Qwen2.5-72B-Instruct'},
+				{'id': 'meta-llama/Llama-3.1-8B-Instruct'},
+				{'id': 'mistral/Mistral-7B-Instruct-v0.3'},
+				{'id': 'deepseek-ai/DeepSeek-R1-Distill-Qwen-7B'},
+			],
+		}
+
+		with self.assertLogs('inventario.api_views', level='WARNING'):
+			respuesta = self.api.post(
+				'/api/asistente-ia/',
+				{'pregunta': 'Resumen'},
+				format='json',
+			)
+
+		self.assertEqual(respuesta.status_code, 200)
+		self.assertEqual(
+			respuesta.json()['modelo'],
+			'meta-llama/Llama-3.1-8B-Instruct',
+		)
+		mock_get.assert_called_once_with(
+			'https://router.huggingface.co/v1/models',
+			headers={'Authorization': 'Bearer test-token'},
+			timeout=10,
+		)
+		self.assertEqual(mock_post.call_count, 5)
+		self.assertEqual(
+			[
+				call.kwargs['json']['model']
+				for call in mock_post.call_args_list[3:]
+			],
+			[
+				'Qwen/Qwen2.5-72B-Instruct',
+				'meta-llama/Llama-3.1-8B-Instruct',
+			],
+		)
 
 	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
 	@patch('inventario.api_views.requests.post')
