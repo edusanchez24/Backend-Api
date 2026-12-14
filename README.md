@@ -1,149 +1,100 @@
-# CatalogoVentas_Eva3
+# SNEAK//CTRL — Backend API REST
 
-Aplicacion Django para catalogo de productos, control de stock y registro de
-ventas. Incluye interfaz web responsive, Django Admin personalizado y API REST
-protegida con JWT.
+API REST desarrollada en **Django 6 y Django REST Framework** para la gestión de inventario por talla, autenticación JWT, ventas transaccionales y analítica con IA generativa para calzado urbano.
 
-## Produccion
+## URLs en Producción
 
-- Web y API: `https://backend-api-ivory-two.vercel.app`
-- API base pública REST: `https://backend-api-ivory-two.vercel.app/api/`
-- Frontend autorizado por CORS: `https://frontend-eva3.vercel.app`
+* **API REST desplegada (Vercel):** https://backend-api-ivory-two.vercel.app/api/
+* **Aplicación Frontend desplegada (Vercel):** https://frontend-eva3.vercel.app
 
-La URL puede cambiar si se configura otro dominio en Vercel. El dominio
-publico se controla mediante `ALLOWED_HOSTS`, `VERCEL_URL` y
-`VERCEL_BRANCH_URL`.
+---
+## Problema que Resuelve y Características Principales
 
-El despliegue usa [`api/index.py`](./api/index.py) como entrypoint WSGI y
-[`vercel.json`](./vercel.json) envia todas las rutas a Django. En Vercel,
-configura `SECRET_KEY`, `DEBUG=False` y una conexion PostgreSQL mediante
-`DATABASE_URL` o `POSTGRES_URL`. Tambien son compatibles los nombres
-`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DATABASE`, `POSTGRES_USER` y
-`POSTGRES_PASSWORD`, o los nombres antiguos `host`, `port`, `database`, `user`
-y `password`. No subas el archivo `.env`.
+Las tiendas minoristas de calzado urbano suelen controlar su inventario por talla en planillas aisladas, generando quiebres de stock y falta de trazabilidad en ventas. **SNEAK//CTRL** centraliza la operación mediante:
 
-## Configuracion local
+* **Catálogo y Stock por Talla:** Consulta pública de disponibilidad real en PostgreSQL (Supabase).
+* **Seguridad JWT y Control de Roles:** Autenticación con renovación automática de tokens, registro autónomo de compradores (`is_staff=False`) y protección estricta (`IsAdminUser`) para operaciones administrativas.
+* **Transaccionalidad Atómica:** Descuento automático de stock por talla al confirmar cada venta.
+* **Analista IA Generativo (`Groq Cloud API`):** Consultas en lenguaje natural sobre inventario crítico y rendimiento de ventas con selección dinámica de modelos y anonimización de datos personales.
 
-1. Crea un entorno virtual e instala dependencias:
+## Arquitectura y Seguridad
 
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   ```
+```mermaid
+flowchart LR
+    UI["Frontend React + Vite<br/>(frontend-eva3.vercel.app)"] <-->|"HTTPS / JSON + JWT"| API["Backend Django REST<br/>(backend-api-ivory-two.vercel.app)"]
+    API <-->|"SQL / TLS (Pooler)"| DB[("PostgreSQL (Supabase)")]
+    API -->|"HTTPS + GROQ_API_KEY<br/>Datos Anonimizados"| GROQ["Groq Cloud API<br/>(Selección Dinámica de Modelo)"]
 
-2. Define en `.env` las variables de PostgreSQL y seguridad:
+**Autenticación y Roles (SimpleJWT):
 
-   ```env
-   host=...
-   port=5432
-   database=postgres
-   user=...
-   password=...
-   SECRET_KEY=una-clave-larga-y-privada
-   DEBUG=true
-   ALLOWED_HOSTS=localhost,127.0.0.1
-   CORS_ALLOWED_ORIGINS=https://frontend-eva3.vercel.app,http://localhost:3000,http://localhost:5173
-   ```
+ Endpoints públicos de catálogo (AllowAny) y registro de compradores (is_staff=False). Operaciones administrativas e IA restringidas con IsAdminUser (403 Forbidden para compradores).
 
-   No subas `.env` ni credenciales al repositorio. En pruebas automatizadas se
-   puede usar `DJANGO_TESTING=1`, que utiliza SQLite en memoria.
+**Privacidad y Secretos: Las claves GROQ_API_KEY, SECRET_KEY y credenciales de PostgreSQL residen exclusivamente en variables de entorno del servidor. Antes de consultar a Groq, el backend anonimiza los datos personales de los clientes (excluyendo RUT, nombres y correos).
 
-3. Ejecuta migraciones y servidor:
+**Resiliencia IA (POST /api/asistente-ia/): Consulta dinámicamente GET /v1/models en Groq Cloud API para seleccionar un modelo LLM activo (con lista de respaldo y control de errores HTTP 400, 401, 403, 429 y timeouts).
 
-   ```powershell
-   python manage.py migrate
-   python manage.py runserver 127.0.0.1:8000
-   ```
+ENDPOINTS PRINCIPALES
+GET /api/productos/ y GET /api/producto-tallas/: catálogo público con stock por talla.
 
-   Para agregar catálogo, clientes y ventas ficticias sin borrar datos
-   existentes, ejecuta `python manage.py poblar_datos`. El comando es
-   idempotente y se puede volver a ejecutar.
+POST /api/registro/: registro de cuenta comprador (is_staff=False) con emisión de JWT.
 
-## API REST
+POST /api/token/ y POST /api/token/refresh/: autenticación y renovación de sesión JWT.
 
-El catalogo permite lectura publica. Las cuentas comprador pueden registrarse
-sin autenticacion, consultar y registrar sus propias compras; las operaciones
-de inventario, clientes, ventas globales y el asistente requieren rol
-administrador (`is_staff` o `is_superuser`).
+GET /api/perfil/: datos del cliente vinculado y rol (is_staff).
 
-| Metodo | Endpoint | Acceso | Descripcion |
-|---|---|---|---|
-| POST | `/api/registro/` | Publico | Crea una cuenta comprador y devuelve tokens JWT |
-| GET | `/api/perfil/` | JWT | Devuelve rol y perfil de cliente asociado |
-| POST | `/api/token/` | Publico | Obtiene access y refresh token |
-| POST | `/api/token/refresh/` | Publico | Renueva el access token |
-| GET | `/api/productos/` | Publico | Lista productos activos con tallas |
-| POST/PATCH/DELETE | `/api/productos/` | Administrador | Gestiona productos |
-| GET | `/api/producto-tallas/` | Publico | Consulta stock por talla |
-| POST/PATCH/DELETE | `/api/producto-tallas/` | Administrador | Gestiona tallas y stock |
-| GET/POST/PATCH/DELETE | `/api/clientes/` | Administrador | Gestiona clientes |
-| GET | `/api/ventas/` | Administrador / comprador | Lista global o solo las compras propias |
-| POST | `/api/ventas/` | JWT | Registra compra; comprador queda vinculado a su perfil |
-| PATCH/DELETE | `/api/ventas/` | Administrador | Mantiene o elimina ventas |
-| GET/POST/PATCH/DELETE | `/api/venta-detalles/` | Administrador | Gestiona detalles con stock atomico |
-| POST | `/api/asistente-ia/` | Administrador | Analiza inventario y ventas con Groq (`GROQ_API_KEY`) |
+POST/PATCH/DELETE /api/productos/ y /api/clientes/: gestión CRUD solo para administradores.
 
-### Autenticarse
+GET/POST /api/ventas/: compras propias para compradores; vista global y gestión completa para administradores.
 
-```bash
-curl -X POST https://backend-api-ivory-two.vercel.app/api/token/ \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"TU_PASSWORD"}'
-```
+POST /api/asistente-ia/: análisis ejecutivo de inventario y ventas con Groq Cloud API (IsAdminUser).
+/
+/
+/
+EJECUTAR LOACLMENTE
+1. Crear y activar entorno virtual:
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# Linux/macOS:
+source .venv/bin/activate
 
-Usa el valor `access` en las siguientes peticiones:
+2. Instalar dependencias:
+pip install -r requirements.txt
 
-```bash
-curl https://backend-api-ivory-two.vercel.app/api/productos/ \
-  -H "Authorization: Bearer TU_ACCESS_TOKEN"
-```
+3. Configurar variables de entorno (.env):
+SECRET_KEY=tu_clave_secreta
+DEBUG=True
+host=aws-0-us-west-2.pooler.supabase.com
+port=6543
+database=postgres
+user=postgres.tu_proyecto
+password=tu_password_supabase
+GROQ_API_KEY=gsk_tu_api_key_de_groq
 
-### Registrar una venta atomica
+4. Ejecutar migraciones, poblar datos de muestra y levantar servidor:
+python manage.py migrate
+python manage.py poblar_datos
+python manage.py runserver
 
-El endpoint valida cada talla, bloquea producto y talla con `select_for_update`
-y revierte toda la operacion si un item no tiene stock.
+5. Ejecutar suite de pruebas automatizadas (36 tests):
+set DJANGO_TESTING=1 && python manage.py test
 
-```bash
-curl -X POST https://backend-api-ivory-two.vercel.app/api/ventas/ \
-  -H "Authorization: Bearer TU_ACCESS_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "rut_cliente": "12345678-9",
-    "items": [
-      {"producto": 1, "talla": 2, "cantidad": 1}
-    ]
-  }'
-```
+## Credenciales de Prueba (Entorno Académico)
 
-La respuesta incluye `cliente_detalle`, `detalles`, `total` y `fecha` para
-evitar peticiones adicionales del cliente consumidor.
+Para evaluar los dos perfiles de acceso en **https://frontend-eva3.vercel.app**:
 
-Las cuentas nuevas se crean como compradores, sin privilegios administrativos.
-Una venta registrada por un comprador queda asociada al perfil vinculado y el
-backend ignora cualquier RUT o cliente distinto que se envie en el payload.
-El asistente de inventario usa Groq Chat Completions; configura `GROQ_API_KEY`
-en el entorno del servidor. Consulta los modelos disponibles de la cuenta,
-prioriza modelos LLM de chat y prueba hasta tres. Si no puede consultar el
-catálogo de Groq, usa una lista estática de respaldo.
+* **Perfil Comprador (`is_staff=False`):**
+  * Puede crearse directamente desde la web haciendo clic en **Iniciar sesión $\rightarrow$ Crear cuenta de comprador** (`POST /api/registro/`), o ingresar con una cuenta de prueba registrada en el catálogo.
+  * *Permisos:* Consulta de catálogo, carrito, compra con descuento atómico de stock e historial propio. Recibe `403 Forbidden` en endpoints administrativos y de IA.
 
-## Django Admin
+* **Perfil Administrador (`is_staff=True`):**
+  * **Usuario:** `admin` *(o el usuario administrador definido en el entorno de evaluación)*
+  * **Contraseña:** `AdminSneak.2026` *(credencial de prueba académica; en ejecución local se crea con `python manage.py createsuperuser`)*
+  * *Permisos:* Acceso completo a CRUD de Inventario, Clientes, Ventas Globales, Dashboard `Chart.js` y **Analista IA del Negocio**.
 
-Ingresa en `/admin/` con un superusuario. El espacio esta personalizado con
-branding SNEAK//CTRL e incluye:
 
-- Productos con busqueda por nombre, codigo y descripcion, filtros de estado,
-  acciones para activar/desactivar y recalcular stock.
-- Tallas editables dentro del producto mediante inline y gestionables desde su
-  propio listado.
-- Clientes con busqueda por RUT, nombre, telefono y correo.
-- Ventas con inline de detalles, calculo automatico de total, busqueda por
-  cliente/producto y reporte acumulado por rango de fechas.
+**Declaración de Uso de Inteligencia Artificial Generativa**
+En cumplimiento con los lineamientos de integridad académica de la asignatura, se declara el uso de herramientas de IA generativa (GitHub Copilot y Google Gemini) como apoyo técnico para la implementación del endpoint /api/asistente-ia/, diseño de selección dinámica de modelos en Groq Cloud API, pruebas unitarias con mocks y revisión de seguridad. Todo el código fue validado, probado y desplegado por el autor.
 
-## Verificacion
+Autor: Eduardo Ignacio Sánchez Palacios
 
-```powershell
-$env:DJANGO_TESTING='1'
-python manage.py check
-python manage.py test inventario
-```
