@@ -119,8 +119,9 @@ Las cuentas nuevas se crean como compradores, sin privilegios administrativos.
 Una venta registrada por un comprador queda asociada al perfil vinculado y el
 backend ignora cualquier RUT o cliente distinto que se envie en el payload.
 El asistente de inventario usa Groq Chat Completions; configura `GROQ_API_KEY`
-en el entorno del servidor. Intenta primero `llama-3.3-70b-versatile` y usa
-`llama-3.1-8b-instant` como alternativa.
+en el entorno del servidor. Consulta los modelos disponibles de la cuenta,
+prioriza modelos LLM de chat y prueba hasta tres. Si no puede consultar el
+catálogo de Groq, usa una lista estática de respaldo.
 
 ## Django Admin
 

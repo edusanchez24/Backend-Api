@@ -17,11 +17,42 @@ from .serializers import CompradorRegistroSerializer
 
 
 logger = logging.getLogger(__name__)
+GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models'
 GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions'
-GROQ_MODELS = (
+GROQ_FALLBACK_MODELS = (
     'llama-3.3-70b-versatile',
-    'llama-3.1-8b-instant',
+    'openai/gpt-oss-120b',
+    'qwen/qwen3-32b',
 )
+GROQ_MODEL_PREFERENCE = ('llama', 'qwen', 'gemma', 'mixtral', 'deepseek')
+GROQ_NON_CHAT_TERMS = ('whisper', 'guard', 'tts', 'embed')
+
+
+def _prioritized_groq_models(payload):
+    models = payload.get('data', []) if isinstance(payload, dict) else []
+    if not isinstance(models, list):
+        return []
+
+    candidates = []
+    for position, item in enumerate(models):
+        model_id = item.get('id') if isinstance(item, dict) else None
+        if not isinstance(model_id, str):
+            continue
+        normalized_id = model_id.casefold()
+        if any(term in normalized_id for term in GROQ_NON_CHAT_TERMS):
+            continue
+        preference = next(
+            (
+                index
+                for index, term in enumerate(GROQ_MODEL_PREFERENCE)
+                if term in normalized_id
+            ),
+            len(GROQ_MODEL_PREFERENCE),
+        )
+        candidates.append((preference, position, model_id))
+
+    candidates.sort()
+    return [model_id for _, _, model_id in candidates]
 
 
 def perfil_payload(user):
@@ -118,7 +149,32 @@ def asistente_ia(request):
     ]
 
     try:
-        for model in GROQ_MODELS:
+        try:
+            models_response = requests.get(
+                GROQ_MODELS_URL,
+                headers={'Authorization': f'Bearer {groq_api_key}'},
+                timeout=10,
+            )
+            if models_response.status_code != status.HTTP_200_OK:
+                logger.warning(
+                    f"Groq models error {models_response.status_code}: "
+                    f"{models_response.text}"
+                )
+                models = []
+            else:
+                try:
+                    models = _prioritized_groq_models(models_response.json())
+                except ValueError:
+                    logger.warning('Groq models endpoint returned invalid JSON')
+                    models = []
+        except requests.RequestException as error:
+            logger.warning('Groq models discovery failed: %s', error)
+            models = []
+
+        if not models:
+            models = list(GROQ_FALLBACK_MODELS)
+
+        for model in models[:3]:
             response = requests.post(
                 GROQ_CHAT_COMPLETIONS_URL,
                 headers={'Authorization': f'Bearer {groq_api_key}'},
@@ -133,11 +189,6 @@ def asistente_ia(request):
             if response.status_code == status.HTTP_200_OK:
                 break
             logger.warning(f"Groq error {response.status_code}: {response.text}")
-            if response.status_code in (
-                status.HTTP_401_UNAUTHORIZED,
-                status.HTTP_403_FORBIDDEN,
-            ):
-                break
     except requests.Timeout:
         return Response(
             {'error': 'El servicio de IA tardó demasiado en responder.'},

@@ -482,8 +482,9 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 403)
 
 	@patch.dict('os.environ', {'GROQ_API_KEY': ''})
+	@patch('inventario.api_views.requests.get')
 	@patch('inventario.api_views.requests.post')
-	def test_retorna_error_si_falta_clave_de_groq(self, mock_post):
+	def test_retorna_error_si_falta_clave_de_groq(self, mock_post, mock_get):
 		respuesta = self.api.post(
 			'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
 		)
@@ -494,14 +495,29 @@ class AsistenteIATests(TestCase):
 			'Clave de Groq no configurada en el servidor.',
 		)
 		mock_post.assert_not_called()
+		mock_get.assert_not_called()
 
 	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
+	@patch('inventario.api_views.requests.get')
 	@patch('inventario.api_views.requests.post')
-	def test_envia_datos_anonimizados_a_groq_y_devuelve_respuesta(self, mock_post):
+	def test_descubre_modelos_prioriza_llm_y_devuelve_respuesta(self, mock_post, mock_get):
 		Venta.objects.create(rut_cliente='12345678-9', total=50000)
 		mock_post.return_value.status_code = 200
 		mock_post.return_value.json.return_value = {
 			'choices': [{'message': {'content': 'Reponer talla 42.'}}],
+		}
+		mock_get.return_value.status_code = 200
+		mock_get.return_value.json.return_value = {
+			'data': [
+				{'id': 'vendor/model-without-priority'},
+				{'id': 'org/whisper-large-v3'},
+				{'id': 'org/meta-llama-guard-4'},
+				{'id': 'org/speech-tts-model'},
+				{'id': 'org/text-embedding-model'},
+				{'id': 'gemma/gemma2-9b-it'},
+				{'id': 'qwen/qwen3-32b'},
+				{'id': 'llama/llama-3.3-70b-versatile'},
+			],
 		}
 
 		respuesta = self.api.post(
@@ -513,7 +529,7 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 200)
 		self.assertEqual(respuesta.json(), {
 			'respuesta': 'Reponer talla 42.',
-			'modelo': 'llama-3.3-70b-versatile',
+			'modelo': 'llama/llama-3.3-70b-versatile',
 			'datos_analizados': {
 				'productos_evaluados': 1,
 				'alertas_stock_critico': 1,
@@ -521,7 +537,7 @@ class AsistenteIATests(TestCase):
 		})
 		payload = mock_post.call_args.kwargs['json']
 		self.assertEqual(mock_post.call_args.kwargs['timeout'], 20)
-		self.assertEqual(payload['model'], 'llama-3.3-70b-versatile')
+		self.assertEqual(payload['model'], 'llama/llama-3.3-70b-versatile')
 		self.assertNotIn('rut_cliente', str(payload))
 		self.assertEqual(
 			mock_post.call_args.args[0],
@@ -531,10 +547,18 @@ class AsistenteIATests(TestCase):
 			mock_post.call_args.kwargs['headers'],
 			{'Authorization': 'Bearer test-key'},
 		)
+		mock_get.assert_called_once_with(
+			'https://api.groq.com/openai/v1/models',
+			headers={'Authorization': 'Bearer test-key'},
+			timeout=10,
+		)
 
 	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
+	@patch('inventario.api_views.requests.get')
 	@patch('inventario.api_views.requests.post')
-	def test_usa_modelo_de_fallback_si_el_principal_falla(self, mock_post):
+	def test_usa_modelos_de_respaldo_si_falla_la_consulta_de_modelos(self, mock_post, mock_get):
+		mock_get.return_value.status_code = 503
+		mock_get.return_value.text = 'Service unavailable'
 		mock_post.side_effect = [
 			Mock(status_code=400, text='model is unavailable'),
 			Mock(
@@ -555,7 +579,7 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 200)
 		self.assertEqual(
 			respuesta.json()['modelo'],
-			'llama-3.1-8b-instant',
+			'openai/gpt-oss-120b',
 		)
 		self.assertEqual(mock_post.call_count, 2)
 		self.assertEqual(
@@ -565,14 +589,25 @@ class AsistenteIATests(TestCase):
 			],
 			[
 				'llama-3.3-70b-versatile',
-				'llama-3.1-8b-instant',
+				'openai/gpt-oss-120b',
 			],
 		)
-		self.assertIn('Groq error 400: model is unavailable', logs.output[0])
+		self.assertIn('Groq models error 503: Service unavailable', logs.output[0])
+		self.assertIn('Groq error 400: model is unavailable', logs.output[1])
 
 	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
+	@patch('inventario.api_views.requests.get')
 	@patch('inventario.api_views.requests.post')
-	def test_devuelve_detalle_si_groq_rechaza_la_autenticacion(self, mock_post):
+	def test_devuelve_detalle_si_fallan_los_modelos_descubiertos(self, mock_post, mock_get):
+		mock_get.return_value.status_code = 200
+		mock_get.return_value.json.return_value = {
+			'data': [
+				{'id': 'llama/model-a'},
+				{'id': 'qwen/model-b'},
+				{'id': 'gemma/model-c'},
+				{'id': 'deepseek/model-d'},
+			],
+		}
 		mock_post.return_value.status_code = 403
 		mock_post.return_value.text = 'Token lacks permission'
 
@@ -588,21 +623,30 @@ class AsistenteIATests(TestCase):
 			'error': 'Error al conectar con el proveedor de IA.',
 			'detalle': 'HTTP 403: Token lacks permission',
 		})
-		self.assertEqual(mock_post.call_count, 1)
-		self.assertEqual(len(logs.output), 1)
+		self.assertEqual(mock_post.call_count, 3)
+		self.assertEqual(len(logs.output), 3)
 
 	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
+	@patch('inventario.api_views.requests.get')
 	@patch('inventario.api_views.requests.post')
-	def test_mapea_errores_del_proveedor(self, mock_post):
+	def test_mapea_errores_del_proveedor(self, mock_post, mock_get):
 		from requests.exceptions import RequestException, Timeout
 
+		mock_get.return_value.status_code = 200
+		mock_get.return_value.json.return_value = {
+			'data': [
+				{'id': 'llama/model-a'},
+				{'id': 'qwen/model-b'},
+				{'id': 'gemma/model-c'},
+			],
+		}
 		mock_post.return_value.status_code = 429
 		mock_post.return_value.text = 'Rate limited'
 		respuesta = self.api.post(
 			'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
 		)
 		self.assertEqual(respuesta.status_code, 429)
-		self.assertEqual(mock_post.call_count, 2)
+		self.assertEqual(mock_post.call_count, 3)
 
 		for error, expected_status in (
 			(Timeout(), 504),
@@ -616,8 +660,17 @@ class AsistenteIATests(TestCase):
 				self.assertEqual(respuesta.status_code, expected_status)
 
 	@patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'})
+	@patch('inventario.api_views.requests.get')
 	@patch('inventario.api_views.requests.post')
-	def test_modelo_primario_no_reintenta_si_la_clave_no_es_valida(self, mock_post):
+	def test_detalle_de_autenticacion_se_conserva_tras_intentar_tres_modelos(self, mock_post, mock_get):
+		mock_get.return_value.status_code = 200
+		mock_get.return_value.json.return_value = {
+			'data': [
+				{'id': 'llama/model-a'},
+				{'id': 'qwen/model-b'},
+				{'id': 'gemma/model-c'},
+			],
+		}
 		mock_post.return_value.status_code = 401
 		mock_post.return_value.text = 'Invalid API key'
 
@@ -630,5 +683,5 @@ class AsistenteIATests(TestCase):
 
 		self.assertEqual(respuesta.status_code, 502)
 		self.assertEqual(respuesta.json()['detalle'], 'HTTP 401: Invalid API key')
-		mock_post.assert_called_once()
+		self.assertEqual(mock_post.call_count, 3)
 
