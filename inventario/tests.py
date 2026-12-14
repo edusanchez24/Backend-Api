@@ -1,5 +1,10 @@
+from datetime import timedelta
+from io import StringIO
+
+from django.core.management import call_command
 from django.test import TestCase
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APIClient
 from unittest.mock import Mock, patch
 from .forms import VentaForm
@@ -684,4 +689,79 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 502)
 		self.assertEqual(respuesta.json()['detalle'], 'HTTP 401: Invalid API key')
 		self.assertEqual(mock_post.call_count, 3)
+
+
+class PoblarDatosCommandTests(TestCase):
+	def test_crea_catalogo_clientes_ventas_y_es_idempotente(self):
+		output = StringIO()
+		call_command('poblar_datos', stdout=output)
+
+		self.assertEqual(Producto.objects.count(), 6)
+		self.assertEqual(ProductoTalla.objects.count(), 36)
+		self.assertEqual(Cliente.objects.count(), 4)
+		self.assertEqual(Venta.objects.count(), 12)
+		self.assertEqual(VentaDetalle.objects.count(), 12)
+		self.assertTrue(ProductoTalla.objects.filter(stock__in=(1, 2)).exists())
+		self.assertEqual(
+			Producto.objects.filter(precio__gte=79990, precio__lte=139990).count(),
+			6,
+		)
+
+		oldest_sale = Venta.objects.order_by('fecha').first()
+		self.assertGreaterEqual(
+			oldest_sale.fecha,
+			timezone.now() - timedelta(days=8),
+		)
+		self.assertIn('12 creadas', output.getvalue())
+
+		call_command('poblar_datos', stdout=StringIO())
+
+		self.assertEqual(Producto.objects.count(), 6)
+		self.assertEqual(ProductoTalla.objects.count(), 36)
+		self.assertEqual(Cliente.objects.count(), 4)
+		self.assertEqual(Venta.objects.count(), 12)
+		self.assertEqual(VentaDetalle.objects.count(), 12)
+
+	def test_omite_productos_clientes_y_ventas_existentes_sin_modificarlos(self):
+		product = Producto.objects.create(
+			nombre='Producto existente',
+			codigo='SKU-AF1-07',
+			precio=10000,
+			stock=99,
+			activo=False,
+		)
+		size = ProductoTalla.objects.create(
+			producto=product,
+			talla='38',
+			stock=99,
+		)
+		client = Cliente.objects.create(
+			rut='11111111-1',
+			nombre='Cliente existente',
+			correo='existing@example.com',
+			telefono='123456',
+			direccion='Dirección existente',
+		)
+		old_date = timezone.now() - timedelta(days=30)
+		sale = Venta.objects.create(
+			cliente=client,
+			rut_cliente=client.rut,
+			total=10000,
+		)
+		Venta.objects.filter(pk=sale.pk).update(fecha=old_date)
+		call_command('poblar_datos', stdout=StringIO())
+
+		product.refresh_from_db()
+		size.refresh_from_db()
+		client.refresh_from_db()
+		sale.refresh_from_db()
+		self.assertEqual(product.nombre, 'Producto existente')
+		self.assertEqual(product.precio, 10000)
+		self.assertFalse(product.activo)
+		self.assertEqual(size.stock, 99)
+		self.assertEqual(client.nombre, 'Cliente existente')
+		self.assertEqual(client.correo, 'existing@example.com')
+		self.assertEqual(sale.total, 10000)
+		self.assertEqual(sale.fecha, old_date)
+		self.assertFalse(sale.detalles.exists())
 

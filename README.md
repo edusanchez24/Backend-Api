@@ -56,6 +56,10 @@ y `password`. No subas el archivo `.env`.
    python manage.py runserver 127.0.0.1:8000
    ```
 
+   Para agregar catálogo, clientes y ventas ficticias sin borrar datos
+   existentes, ejecuta `python manage.py poblar_datos`. El comando es
+   idempotente y se puede volver a ejecutar.
+
 ## API REST
 
 El catalogo permite lectura publica. Las cuentas comprador pueden registrarse
