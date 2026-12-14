@@ -1,6 +1,7 @@
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
+from unittest.mock import patch
 from .forms import VentaForm
 from .models import Cliente, Producto, ProductoTalla, Venta, VentaDetalle
 
@@ -334,4 +335,102 @@ class ApiTests(TestCase):
 		)
 		self.talla.refresh_from_db()
 		self.assertEqual(self.talla.stock, 5)
+
+
+class AsistenteIATests(TestCase):
+	def setUp(self):
+		self.api = APIClient()
+		self.user = get_user_model().objects.create_user(
+			username='asistente',
+			password='ClaveSegura123!',
+		)
+		self.api.force_authenticate(user=self.user)
+		self.producto = Producto.objects.create(
+			nombre='Zapatilla',
+			codigo='ZAP-IA',
+			precio=50000,
+			stock=3,
+		)
+		ProductoTalla.objects.create(
+			producto=self.producto,
+			talla='42',
+			stock=3,
+		)
+
+	def test_requiere_autenticacion_y_pregunta(self):
+		self.api.force_authenticate(user=None)
+		respuesta = self.api.post('/api/asistente-ia/', {'pregunta': 'Stock?'}, format='json')
+		self.assertEqual(respuesta.status_code, 401)
+
+		self.api.force_authenticate(user=self.user)
+		respuesta = self.api.post('/api/asistente-ia/', {'pregunta': '  '}, format='json')
+		self.assertEqual(respuesta.status_code, 400)
+		self.assertEqual(
+			respuesta.json()['error'],
+			'Debes ingresar una consulta para analizar.',
+		)
+
+	@patch.dict('os.environ', {'HF_API_TOKEN': ''})
+	@patch('inventario.api_views.requests.post')
+	def test_retorna_error_si_falta_token_de_hugging_face(self, mock_post):
+		respuesta = self.api.post(
+			'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
+		)
+
+		self.assertEqual(respuesta.status_code, 500)
+		self.assertEqual(
+			respuesta.json()['error'],
+			'Token de Hugging Face no configurado en el servidor.',
+		)
+		mock_post.assert_not_called()
+
+	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch('inventario.api_views.requests.post')
+	def test_envia_datos_sin_rut_y_devuelve_respuesta(self, mock_post):
+		Venta.objects.create(rut_cliente='12345678-9', total=50000)
+		mock_post.return_value.status_code = 200
+		mock_post.return_value.json.return_value = {
+			'choices': [{'message': {'content': 'Reponer talla 42.'}}],
+		}
+
+		respuesta = self.api.post(
+			'/api/asistente-ia/',
+			{'pregunta': '¿Qué debo reponer?'},
+			format='json',
+		)
+
+		self.assertEqual(respuesta.status_code, 200)
+		self.assertEqual(respuesta.json(), {
+			'respuesta': 'Reponer talla 42.',
+			'modelo': 'Qwen/Qwen2.5-72B-Instruct',
+			'datos_analizados': {
+				'productos_evaluados': 1,
+				'alertas_stock_critico': 1,
+			},
+		})
+		payload = mock_post.call_args.kwargs['json']
+		self.assertEqual(mock_post.call_args.kwargs['timeout'], 20)
+		self.assertNotIn('rut_cliente', str(payload))
+
+	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch('inventario.api_views.requests.post')
+	def test_mapea_errores_del_proveedor(self, mock_post):
+		from requests.exceptions import RequestException, Timeout
+
+		mock_post.return_value.status_code = 429
+		respuesta = self.api.post(
+			'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
+		)
+		self.assertEqual(respuesta.status_code, 429)
+
+		for error, expected_status in (
+			(Timeout(), 504),
+			(RequestException(), 502),
+		):
+			with self.subTest(error=type(error).__name__):
+				mock_post.side_effect = error
+				respuesta = self.api.post(
+					'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
+				)
+				self.assertEqual(respuesta.status_code, expected_status)
 

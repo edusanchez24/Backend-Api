@@ -73,6 +73,7 @@ autenticado.
 | GET/POST/PATCH/DELETE | `/api/clientes/` | JWT | Gestiona clientes |
 | GET/POST | `/api/ventas/` | JWT | Consulta o registra ventas |
 | GET/POST/PATCH/DELETE | `/api/venta-detalles/` | JWT | Gestiona detalles con stock atomico |
+| POST | `/api/asistente-ia/` | JWT | Analiza inventario y ventas con Hugging Face (`HF_API_TOKEN`) |
 
 ### Autenticarse
 
