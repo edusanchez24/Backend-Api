@@ -25,7 +25,7 @@ flowchart LR
     API <-->|"SQL / TLS (Pooler)"| DB[("PostgreSQL (Supabase)")]
     API -->|"HTTPS + GROQ_API_KEY<br/>Datos Anonimizados"| GROQ["Groq Cloud API<br/>(Selección Dinámica de Modelo)"]
 
-**Autenticación y Roles (SimpleJWT):
+**## Autenticación y Roles (SimpleJWT):**
 
  Endpoints públicos de catálogo (AllowAny) y registro de compradores (is_staff=False). Operaciones administrativas e IA restringidas con IsAdminUser (403 Forbidden para compradores).
 
@@ -50,7 +50,7 @@ POST /api/asistente-ia/: análisis ejecutivo de inventario y ventas con Groq Clo
 /
 /
 /
-EJECUTAR LOACLMENTE
+**# EJECUTAR LOACLMENTE**
 1. Crear y activar entorno virtual:
 python -m venv .venv
 # Windows:
