@@ -1,8 +1,14 @@
 from django.db import transaction
-from rest_framework import permissions, routers, viewsets
+from rest_framework import routers, viewsets
 from rest_framework.exceptions import ValidationError
 
 from .models import Cliente, Producto, ProductoTalla, Venta, VentaDetalle
+from .permissions import (
+    IsStoreAdmin,
+    IsStoreAdminOrReadOnly,
+    StoreSalesPermission,
+    is_store_admin,
+)
 from .serializers import (
     ClienteSerializer,
     ProductoSerializer,
@@ -11,18 +17,14 @@ from .serializers import (
     VentaSerializer,
 )
 
-class CatalogReadOnly(permissions.IsAuthenticatedOrReadOnly):
-    pass
-
-
 class ProductoViewSet(viewsets.ModelViewSet):
     queryset = Producto.objects.prefetch_related('tallas').all()
     serializer_class = ProductoSerializer
-    permission_classes = (CatalogReadOnly,)
+    permission_classes = (IsStoreAdminOrReadOnly,)
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        if not self.request.user.is_authenticated:
+        if not is_store_admin(self.request.user):
             queryset = queryset.filter(activo=True)
         return queryset
 
@@ -30,13 +32,19 @@ class ProductoViewSet(viewsets.ModelViewSet):
 class ProductoTallaViewSet(viewsets.ModelViewSet):
     queryset = ProductoTalla.objects.select_related('producto').all()
     serializer_class = ProductoTallaSerializer
-    permission_classes = (CatalogReadOnly,)
+    permission_classes = (IsStoreAdminOrReadOnly,)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if not is_store_admin(self.request.user):
+            queryset = queryset.filter(producto__activo=True)
+        return queryset
 
 
 class ClienteViewSet(viewsets.ModelViewSet):
     queryset = Cliente.objects.all()
     serializer_class = ClienteSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (IsStoreAdmin,)
 
 
 class VentaViewSet(viewsets.ModelViewSet):
@@ -45,14 +53,32 @@ class VentaViewSet(viewsets.ModelViewSet):
         'detalles__talla',
     ).all()
     serializer_class = VentaSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (StoreSalesPermission,)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if is_store_admin(self.request.user):
+            return queryset
+        return queryset.filter(cliente__user=self.request.user)
 
     @transaction.atomic
     def perform_create(self, serializer):
         items = serializer.validated_data.pop('items', [])
         if not items:
             raise ValidationError({'items': 'Debes incluir al menos un producto.'})
-        venta = serializer.save()
+        if is_store_admin(self.request.user):
+            venta = serializer.save()
+        else:
+            cliente = Cliente.objects.filter(user=self.request.user).first()
+            if cliente is None:
+                raise ValidationError({
+                    'detail': 'Completa tu perfil de comprador antes de realizar una compra.',
+                })
+            if any(not item['producto'].activo for item in items):
+                raise ValidationError({
+                    'items': 'No se pueden comprar productos que no están disponibles.',
+                })
+            venta = serializer.save(cliente=cliente, rut_cliente=cliente.rut)
         for item in items:
             producto = Producto.objects.select_for_update().get(pk=item['producto'].pk)
             talla = item.get('talla')
@@ -157,7 +183,7 @@ class VentaDetalleViewSet(viewsets.ModelViewSet):
         'talla',
     ).all()
     serializer_class = VentaDetalleSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (IsStoreAdmin,)
 
     @transaction.atomic
     def perform_create(self, serializer):

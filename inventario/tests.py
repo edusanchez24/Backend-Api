@@ -261,6 +261,12 @@ class ApiTests(TestCase):
 			username='auditor',
 			password='ClaveSegura123!',
 		)
+		self.cliente = Cliente.objects.create(
+			user=self.user,
+			rut='12345678-9',
+			nombre='Auditor',
+			correo='auditor@example.com',
+		)
 		self.producto = Producto.objects.create(
 			nombre='Zapatilla',
 			codigo='ZAP-001',
@@ -280,6 +286,15 @@ class ApiTests(TestCase):
 
 		respuesta = self.api.get('/api/clientes/')
 		self.assertEqual(respuesta.status_code, 401)
+
+	def test_comprador_no_puede_modificar_inventario_ni_ver_clientes(self):
+		self.api.force_authenticate(user=self.user)
+		respuesta = self.api.post('/api/productos/', {
+			'nombre': 'Producto no autorizado',
+			'precio': 1000,
+		}, format='json')
+		self.assertEqual(respuesta.status_code, 403)
+		self.assertEqual(self.api.get('/api/clientes/').status_code, 403)
 
 	def test_token_jwt_y_venta_recalculan_stock_y_total(self):
 		token = self.api.post('/api/token/', {
@@ -329,12 +344,92 @@ class ApiTests(TestCase):
 		}, format='json')
 		venta_id = respuesta.json()['id']
 
+		admin = get_user_model().objects.create_user(
+			username='admin-ventas',
+			password='ClaveSegura123!',
+			is_staff=True,
+		)
+		self.api.force_authenticate(user=admin)
 		self.assertEqual(
 			self.api.delete(f'/api/ventas/{venta_id}/').status_code,
 			204,
 		)
 		self.talla.refresh_from_db()
 		self.assertEqual(self.talla.stock, 5)
+
+	def test_comprador_solo_ve_sus_ventas(self):
+		otra_cliente = Cliente.objects.create(
+			rut='98765432-1',
+			nombre='Otra persona',
+			correo='otra@example.com',
+		)
+		Venta.objects.create(cliente=self.cliente, rut_cliente=self.cliente.rut, total=1000)
+		Venta.objects.create(cliente=otra_cliente, rut_cliente=otra_cliente.rut, total=2000)
+		self.api.force_authenticate(user=self.user)
+
+		respuesta = self.api.get('/api/ventas/')
+
+		self.assertEqual(respuesta.status_code, 200)
+		self.assertEqual(len(respuesta.json()), 1)
+		self.assertEqual(respuesta.json()[0]['rut_cliente'], self.cliente.rut)
+
+
+class CompradorRegistroTests(TestCase):
+	def setUp(self):
+		self.api = APIClient()
+		self.data = {
+			'username': 'cliente_aurora',
+			'password': 'S3gura!ClaveNube93',
+			'rut': '17654321-K',
+			'nombre': 'Aurora Compradora',
+			'correo': 'aurora@example.com',
+			'telefono': '+56912345678',
+			'direccion': 'Av. Central 123',
+		}
+
+	def test_registro_crea_comprador_no_administrador_y_devuelve_tokens(self):
+		respuesta = self.api.post('/api/registro/', self.data, format='json')
+
+		self.assertEqual(respuesta.status_code, 201)
+		user = get_user_model().objects.get(username='cliente_aurora')
+		self.assertFalse(user.is_staff)
+		self.assertFalse(user.is_superuser)
+		self.assertEqual(user.cliente.rut, '17654321-K')
+		self.assertEqual(respuesta.json()['cliente']['nombre'], 'Aurora Compradora')
+		self.assertIn('access', respuesta.json())
+		self.assertIn('refresh', respuesta.json())
+
+		self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {respuesta.json()['access']}")
+		perfil = self.api.get('/api/perfil/')
+		self.assertEqual(perfil.status_code, 200)
+		self.assertFalse(perfil.json()['is_staff'])
+		self.assertEqual(perfil.json()['rut'], '17654321-K')
+
+	def test_registro_rechaza_contrasena_que_no_supera_validadores_django(self):
+		self.data['password'] = '123'
+
+		respuesta = self.api.post('/api/registro/', self.data, format='json')
+
+		self.assertEqual(respuesta.status_code, 400)
+		self.assertFalse(get_user_model().objects.filter(username='cliente_aurora').exists())
+
+	def test_registro_rechaza_username_y_rut_duplicados(self):
+		existing_user = get_user_model().objects.create_user(
+			username='cliente_aurora',
+			password='Otra!ClaveSegura938',
+		)
+		Cliente.objects.create(
+			user=existing_user,
+			rut='17654321-K',
+			correo='aurora@example.com',
+		)
+
+		duplicate_username = self.api.post('/api/registro/', self.data, format='json')
+		self.assertEqual(duplicate_username.status_code, 400)
+
+		self.data['username'] = 'otra_cuenta'
+		duplicate_rut = self.api.post('/api/registro/', self.data, format='json')
+		self.assertEqual(duplicate_rut.status_code, 400)
 
 
 class AsistenteIATests(TestCase):
@@ -343,6 +438,7 @@ class AsistenteIATests(TestCase):
 		self.user = get_user_model().objects.create_user(
 			username='asistente',
 			password='ClaveSegura123!',
+			is_staff=True,
 		)
 		self.api.force_authenticate(user=self.user)
 		self.producto = Producto.objects.create(
@@ -369,6 +465,21 @@ class AsistenteIATests(TestCase):
 			respuesta.json()['error'],
 			'Debes ingresar una consulta para analizar.',
 		)
+
+	def test_comprador_no_administrador_no_puede_usar_asistente(self):
+		buyer = get_user_model().objects.create_user(
+			username='comprador-ia',
+			password='ClaveSegura123!',
+		)
+		self.api.force_authenticate(user=buyer)
+
+		respuesta = self.api.post(
+			'/api/asistente-ia/',
+			{'pregunta': '¿Qué debo reponer?'},
+			format='json',
+		)
+
+		self.assertEqual(respuesta.status_code, 403)
 
 	@patch.dict('os.environ', {'HF_API_TOKEN': ''})
 	@patch('inventario.api_views.requests.post')

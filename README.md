@@ -58,22 +58,27 @@ y `password`. No subas el archivo `.env`.
 
 ## API REST
 
-Todos los endpoints de escritura requieren autenticacion JWT. El catalogo
-permite lectura publica; modificar productos o tallas requiere usuario
-autenticado.
+El catalogo permite lectura publica. Las cuentas comprador pueden registrarse
+sin autenticacion, consultar y registrar sus propias compras; las operaciones
+de inventario, clientes, ventas globales y el asistente requieren rol
+administrador (`is_staff` o `is_superuser`).
 
 | Metodo | Endpoint | Acceso | Descripcion |
 |---|---|---|---|
+| POST | `/api/registro/` | Publico | Crea una cuenta comprador y devuelve tokens JWT |
+| GET | `/api/perfil/` | JWT | Devuelve rol y perfil de cliente asociado |
 | POST | `/api/token/` | Publico | Obtiene access y refresh token |
 | POST | `/api/token/refresh/` | Publico | Renueva el access token |
 | GET | `/api/productos/` | Publico | Lista productos activos con tallas |
-| POST/PATCH/DELETE | `/api/productos/` | JWT | Gestiona productos |
+| POST/PATCH/DELETE | `/api/productos/` | Administrador | Gestiona productos |
 | GET | `/api/producto-tallas/` | Publico | Consulta stock por talla |
-| POST/PATCH/DELETE | `/api/producto-tallas/` | JWT | Gestiona tallas y stock |
-| GET/POST/PATCH/DELETE | `/api/clientes/` | JWT | Gestiona clientes |
-| GET/POST | `/api/ventas/` | JWT | Consulta o registra ventas |
-| GET/POST/PATCH/DELETE | `/api/venta-detalles/` | JWT | Gestiona detalles con stock atomico |
-| POST | `/api/asistente-ia/` | JWT | Analiza inventario y ventas con Hugging Face (`HF_API_TOKEN`) |
+| POST/PATCH/DELETE | `/api/producto-tallas/` | Administrador | Gestiona tallas y stock |
+| GET/POST/PATCH/DELETE | `/api/clientes/` | Administrador | Gestiona clientes |
+| GET | `/api/ventas/` | Administrador / comprador | Lista global o solo las compras propias |
+| POST | `/api/ventas/` | JWT | Registra compra; comprador queda vinculado a su perfil |
+| PATCH/DELETE | `/api/ventas/` | Administrador | Mantiene o elimina ventas |
+| GET/POST/PATCH/DELETE | `/api/venta-detalles/` | Administrador | Gestiona detalles con stock atomico |
+| POST | `/api/asistente-ia/` | Administrador | Analiza inventario y ventas con Hugging Face (`HF_API_TOKEN`) |
 
 ### Autenticarse
 
@@ -109,6 +114,10 @@ curl -X POST https://backend-api-ivory-two.vercel.app/api/ventas/ \
 
 La respuesta incluye `cliente_detalle`, `detalles`, `total` y `fecha` para
 evitar peticiones adicionales del cliente consumidor.
+
+Las cuentas nuevas se crean como compradores, sin privilegios administrativos.
+Una venta registrada por un comprador queda asociada al perfil vinculado y el
+backend ignora cualquier RUT o cliente distinto que se envie en el payload.
 
 ## Django Admin
 

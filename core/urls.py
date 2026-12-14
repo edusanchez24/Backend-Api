@@ -20,7 +20,7 @@ from django.views.generic import RedirectView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from inventario.api import router
-from inventario.api_views import asistente_ia
+from inventario.api_views import asistente_ia, perfil_usuario, registro_comprador
 
 urlpatterns = [
     # El Admin y las vistas públicas pasan por el mismo proyecto Django.
@@ -31,6 +31,8 @@ urlpatterns = [
     # mediante el ORM; no existe una conexión directa del navegador a Supabase.
     path('', include('inventario.urls')),  # Conecta todas las URLs de inventario
     path('api/', include(router.urls)),
+    path('api/registro/', registro_comprador, name='registro_comprador'),
+    path('api/perfil/', perfil_usuario, name='perfil_usuario'),
     path('api/asistente-ia/', asistente_ia, name='asistente_ia'),
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),

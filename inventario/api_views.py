@@ -6,18 +6,58 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import Sum
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Producto, ProductoTalla, Venta
+from .permissions import IsStoreAdmin
+from .serializers import CompradorRegistroSerializer
 
 
 HF_CHAT_COMPLETIONS_URL = 'https://router.huggingface.co/v1/chat/completions'
 HF_MODEL = 'Qwen/Qwen2.5-72B-Instruct'
 
 
+def perfil_payload(user):
+    cliente = getattr(user, 'cliente', None)
+    return {
+        'username': user.username,
+        'is_staff': bool(user.is_staff or user.is_superuser),
+        'rut': cliente.rut if cliente else None,
+        'cliente': {
+            'id': cliente.pk,
+            'rut': cliente.rut,
+            'nombre': cliente.nombre,
+            'correo': cliente.correo,
+            'telefono': cliente.telefono,
+            'direccion': cliente.direccion,
+        } if cliente else None,
+    }
+
+
 @api_view(['POST'])
+@permission_classes([AllowAny])
+def registro_comprador(request):
+    serializer = CompradorRegistroSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    user = serializer.save()
+    refresh = RefreshToken.for_user(user)
+    return Response({
+        **perfil_payload(user),
+        'access': str(refresh.access_token),
+        'refresh': str(refresh),
+    }, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET'])
 @permission_classes([IsAuthenticated])
+def perfil_usuario(request):
+    return Response(perfil_payload(request.user))
+
+
+@api_view(['POST'])
+@permission_classes([IsStoreAdmin])
 def asistente_ia(request):
     pregunta = request.data.get('pregunta', '')
     if not isinstance(pregunta, str) or not pregunta.strip():

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 # Create your models here.
@@ -53,6 +54,13 @@ class ProductoTalla(models.Model):
 
 
 class Cliente(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='cliente',
+    )
     rut = models.CharField(max_length=12, unique=True)
     nombre = models.CharField(max_length=128, blank=True)
     telefono = models.CharField(max_length=30, blank=True)
