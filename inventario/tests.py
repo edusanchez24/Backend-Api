@@ -1,7 +1,7 @@
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from .forms import VentaForm
 from .models import Cliente, Producto, ProductoTalla, Venta, VentaDetalle
 
@@ -513,7 +513,7 @@ class AsistenteIATests(TestCase):
 		self.assertEqual(respuesta.status_code, 200)
 		self.assertEqual(respuesta.json(), {
 			'respuesta': 'Reponer talla 42.',
-			'modelo': 'Qwen/Qwen2.5-72B-Instruct',
+			'modelo': 'Qwen/Qwen2.5-7B-Instruct',
 			'datos_analizados': {
 				'productos_evaluados': 1,
 				'alertas_stock_critico': 1,
@@ -521,7 +521,64 @@ class AsistenteIATests(TestCase):
 		})
 		payload = mock_post.call_args.kwargs['json']
 		self.assertEqual(mock_post.call_args.kwargs['timeout'], 20)
+		self.assertEqual(payload['model'], 'Qwen/Qwen2.5-7B-Instruct')
 		self.assertNotIn('rut_cliente', str(payload))
+
+	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch('inventario.api_views.requests.post')
+	def test_intenta_modelos_en_orden_hasta_obtener_respuesta(self, mock_post):
+		mock_post.side_effect = [
+			Mock(status_code=503, text='Provider unavailable'),
+			Mock(
+				status_code=200,
+				json=Mock(return_value={
+					'choices': [{'message': {'content': 'Reponer stock.'}}],
+				}),
+			),
+		]
+
+		with self.assertLogs('inventario.api_views', level='WARNING') as logs:
+			respuesta = self.api.post(
+				'/api/asistente-ia/',
+				{'pregunta': '¿Qué debo reponer?'},
+				format='json',
+			)
+
+		self.assertEqual(respuesta.status_code, 200)
+		self.assertEqual(respuesta.json()['modelo'], 'meta-llama/Llama-3.2-3B-Instruct')
+		self.assertEqual(mock_post.call_count, 2)
+		self.assertEqual(
+			[
+				call.kwargs['json']['model']
+				for call in mock_post.call_args_list
+			],
+			[
+				'Qwen/Qwen2.5-7B-Instruct',
+				'meta-llama/Llama-3.2-3B-Instruct',
+			],
+		)
+		self.assertIn('HF error 503: Provider unavailable', logs.output[0])
+
+	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
+	@patch('inventario.api_views.requests.post')
+	def test_devuelve_detalle_si_fallan_todos_los_modelos(self, mock_post):
+		mock_post.return_value.status_code = 403
+		mock_post.return_value.text = 'Token lacks permission'
+
+		with self.assertLogs('inventario.api_views', level='WARNING') as logs:
+			respuesta = self.api.post(
+				'/api/asistente-ia/',
+				{'pregunta': 'Resumen'},
+				format='json',
+			)
+
+		self.assertEqual(respuesta.status_code, 502)
+		self.assertEqual(respuesta.json(), {
+			'error': 'Error al conectar con el proveedor de IA.',
+			'detalle': 'HTTP 403: Token lacks permission',
+		})
+		self.assertEqual(mock_post.call_count, 3)
+		self.assertEqual(len(logs.output), 3)
 
 	@patch.dict('os.environ', {'HF_API_TOKEN': 'test-token'})
 	@patch('inventario.api_views.requests.post')
@@ -529,6 +586,7 @@ class AsistenteIATests(TestCase):
 		from requests.exceptions import RequestException, Timeout
 
 		mock_post.return_value.status_code = 429
+		mock_post.return_value.text = 'Rate limited'
 		respuesta = self.api.post(
 			'/api/asistente-ia/', {'pregunta': 'Resumen'}, format='json'
 		)

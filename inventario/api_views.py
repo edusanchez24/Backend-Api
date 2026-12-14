@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 
 import requests
@@ -15,8 +16,14 @@ from .permissions import IsStoreAdmin
 from .serializers import CompradorRegistroSerializer
 
 
+logger = logging.getLogger(__name__)
 HF_CHAT_COMPLETIONS_URL = 'https://router.huggingface.co/v1/chat/completions'
-HF_MODEL = 'Qwen/Qwen2.5-72B-Instruct'
+HF_MODELS = (
+    'Qwen/Qwen2.5-7B-Instruct',
+    'meta-llama/Llama-3.2-3B-Instruct',
+    'HuggingFaceH4/zephyr-7b-beta',
+)
+HF_MODEL = HF_MODELS[0]
 
 
 def perfil_payload(user):
@@ -113,28 +120,21 @@ def asistente_ia(request):
     ]
 
     try:
-        response = requests.post(
-            HF_CHAT_COMPLETIONS_URL,
-            headers={'Authorization': f'Bearer {hf_api_token}'},
-            json={
-                'model': HF_MODEL,
-                'messages': mensajes,
-                'temperature': 0.3,
-                'max_tokens': 500,
-            },
-            timeout=20,
-        )
-        if response.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
-            return Response(
-                {
-                    'error': (
-                        'Límite de solicitudes de IA alcanzado. '
-                        'Intenta nuevamente en unos segundos.'
-                    )
+        for model in HF_MODELS:
+            response = requests.post(
+                HF_CHAT_COMPLETIONS_URL,
+                headers={'Authorization': f'Bearer {hf_api_token}'},
+                json={
+                    'model': model,
+                    'messages': mensajes,
+                    'temperature': 0.3,
+                    'max_tokens': 500,
                 },
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                timeout=20,
             )
-        response.raise_for_status()
+            if response.status_code == status.HTTP_200_OK:
+                break
+            logger.warning(f"HF error {response.status_code}: {response.text}")
     except requests.Timeout:
         return Response(
             {'error': 'El servicio de IA tardó demasiado en responder.'},
@@ -143,6 +143,27 @@ def asistente_ia(request):
     except requests.RequestException:
         return Response(
             {'error': 'Error al conectar con el proveedor de IA.'},
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    if response.status_code != status.HTTP_200_OK:
+        detail = f'HTTP {response.status_code}: {response.text[:200]}'
+        if response.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+            return Response(
+                {
+                    'error': (
+                        'Límite de solicitudes de IA alcanzado. '
+                        'Intenta nuevamente en unos segundos.'
+                    ),
+                    'detalle': detail,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        return Response(
+            {
+                'error': 'Error al conectar con el proveedor de IA.',
+                'detalle': detail,
+            },
             status=status.HTTP_502_BAD_GATEWAY,
         )
 
@@ -169,7 +190,7 @@ def asistente_ia(request):
 
     return Response({
         'respuesta': content,
-        'modelo': HF_MODEL,
+        'modelo': model,
         'datos_analizados': {
             'productos_evaluados': len(productos),
             'alertas_stock_critico': len(tallas_criticas),
