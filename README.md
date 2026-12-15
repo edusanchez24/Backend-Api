@@ -82,6 +82,18 @@ flowchart LR
    python manage.py runserver
    ```
 
+POST /api/asistente-ia/: análisis ejecutivo de inventario y ventas con Groq Cloud API (`IsAdminUser`).
+
+**## EJECUTAR LOCALMENTE**
+1. Crear y activar entorno virtual:
+   ```bash
+   python -m venv .venv
+   # Windows:
+   .venv\Scripts\activate
+   # Linux/macOS:
+   source .venv/bin/activate
+   ```
+
 5. **Ejecutar suite de pruebas automatizadas (36 tests):**
    ```bash
    set DJANGO_TESTING=1 && python manage.py test
