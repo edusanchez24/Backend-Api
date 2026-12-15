@@ -110,8 +110,8 @@ Para evaluar los dos perfiles de acceso en **https://frontend-eva3.vercel.app**:
   * *Permisos:* Consulta de catálogo, carrito, compra con descuento atómico de stock e historial propio. Recibe `403 Forbidden` en endpoints administrativos y de IA.
 
 * **Perfil Administrador (`is_staff=True`):**
-  * **Usuario:** `admin` *(o el usuario administrador definido en el entorno de evaluación)*
-  * **Contraseña:** `AdminSneak.2026` *(credencial de prueba académica; en ejecución local se crea con `python manage.py createsuperuser`)*
+  * **Usuario:** `admin` *(o el usuario administrador)*
+  * **Contraseña:** *(credencial de prueba; en ejecución local se crea con `python manage.py createsuperuser`)*
   * *Permisos:* Acceso completo a CRUD de Inventario, Clientes, Ventas Globales, Dashboard `Chart.js` y **Analista IA del Negocio**.
 
 ---
